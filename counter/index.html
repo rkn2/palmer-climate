@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Palmer door counter</title>
+<meta name="claude:search" content="A tap counter for a museum door, used in place of a hand clicker. Staff tap when visitors come in or leave, and the page shows how many people are inside, the day's total, and arrivals and departures by hour. Counts are shared between devices, with undo, group entry and a copyable 15-minute table.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600&family=Inter:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#191919);--ink:light-dark(#191919,#f2f2f2);--mut:light-dark(#5c5c5c,#b5b5b5);--line:light-dark(#d9d9d9,#444);--zone:light-dark(#eaf2fd,#1d2b3d);--v:#257de0;--c:#f47230;--in:#1c63b5;--out:#b84a12}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+main,.log>div{max-width:900px;margin:auto}main,.log{padding:20px max(4vw,16px)}
+h1,h2,b.n,.tap{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1}
+h1{font-size:28px;margin:0}h2{font-size:24px;margin:0}p{margin:0}
+.row{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between}
+.nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}b.n{display:block;font-size:clamp(38px,9vw,64px);font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:8px 14px}
+button{cursor:pointer;touch-action:manipulation}button:disabled{opacity:.45;cursor:default}:focus-visible{outline:3px solid var(--c);outline-offset:2px}
+.taps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.tap{min-height:200px;font-size:clamp(36px,9vw,56px);color:#fff;background:var(--in);border:0;padding:8px}
+.tap.o{background:var(--out)}.tap:active{filter:brightness(1.2)}
+.grp{display:flex;gap:8px;align-items:center}.grp input{width:84px}
+#last,#save{color:var(--mut);font-size:15px}.opts{margin:16px 0 12px}
+.log{background:var(--zone)}svg{display:block;width:100%;margin:12px 0}svg text{font:13px Inter,sans-serif;fill:var(--mut)}
+.key i{display:inline-block;width:12px;height:12px;border-radius:2px;margin:0 6px 0 14px}.key i:first-child{margin-left:0}
+#gate{background:var(--zone);padding:16px;border-radius:6px;margin-top:16px}#gate form{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}[hidden]{display:none!important}
+</style></head><body>
+<main><div class="row"><h1>Palmer door counter</h1><label>Door <select id="door"><option>Front</option><option>Back</option></select></label></div>
+<div id="gate" hidden><label for="code" id="gmsg">Enter the staff code to start counting.</label><form id="gf"><input id="code" type="password" autocomplete="off" required><button>Continue</button></form></div>
+<div class="nums"><div><b class="n" id="inside">0</b>inside now</div><div><b class="n" id="cin">0</b>came in today</div><div><b class="n" id="cout">0</b>left today</div></div>
+<div class="taps"><button class="tap" data-k="in">In</button><button class="tap o" data-k="out">Out</button></div>
+<div class="row opts"><label class="grp">People in the next tap <input id="n" type="number" inputmode="numeric" min="1" max="200" value="1"></label><button id="undo" disabled>Undo last tap</button></div>
+<div class="row"><p id="last" aria-live="polite">No taps yet today on this device.</p><p id="save" role="status">Connecting…</p></div></main>
+<section class="log"><div><div class="row"><h2>By hour</h2><label>Day <input id="day" type="date"></label></div>
+<svg id="ch" height="220" role="img" aria-label="People coming in and leaving by hour"></svg>
+<p class="key"><i style="background:var(--v)"></i>Came in<i style="background:var(--c)"></i>Left</p>
+<div class="row" style="margin-top:14px"><p id="sum"></p><button id="copy">Copy 15-minute table</button></div></div></section>
+<script>{
+const $=i=>document.getElementById(i),KEY='doorcounter',pad=x=>String(x).padStart(2,'0');
+const dayOf=t=>{const d=new Date(t);return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`};
+const slot=t=>{const d=new Date(t);return pad(d.getHours())+pad(Math.floor(d.getMinutes()/15)*15)};
+const name={in:'In',out:'Out',student:'In',adult:'In',youth:'In'};
+let mem={dev:Math.random().toString(36).slice(2,10),blocks:{},door:'Front'},db=null,failed=false,busy=false,today=dayOf(Date.now()),view=today;
+const remote={},subs={};
+// This device's own taps live in localStorage until they are saved, so a lost connection loses nothing.
+const load=()=>{try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.blocks)mem=s}catch{}return mem};
+const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(mem))}catch{}};
+const mine=day=>Object.values(load().blocks).filter(b=>b.day===day);
+const taps=day=>{const own=load().blocks,a=[];
+ for(const [id,b] of Object.entries(remote[day]||{}))if(!own[id])a.push(...(Array.isArray(b.taps)?b.taps:[]));
+ for(const b of mine(day))a.push(...b.taps);
+ return a.filter(t=>t&&name[t.k]&&t.n>0).sort((x,y)=>x.t-y.t)};
+const tot=(a,f)=>a.filter(f).reduce((s,t)=>s+t.n,0),isIn=t=>t.k!=='out';
+const lastMine=()=>mine(today).flatMap(b=>b.taps).reduce((a,b)=>!a||b.t>=a.t?b:a,null);
+const clock=t=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
+const render=()=>{
+ const a=taps(today),i=tot(a,isIn),o=tot(a,t=>!isIn(t));
+ $('cin').textContent=i;$('cout').textContent=o;$('inside').textContent=Math.max(0,i-o);
+ const l=lastMine();$('undo').disabled=!l;$('last').textContent=l?`Last tap: ${name[l.k]}${l.n>1?' × '+l.n:''}, ${l.door} door, ${clock(l.t)}`:'No taps yet today on this device.';
+ const dirty=Object.values(mem.blocks).some(b=>b.dirty);
+ $('save').textContent=!db?(failed?'Not connected. Taps are kept on this device.':'Connecting…'):dirty?(failed?'Could not save. Trying again…':'Saving…'):failed?'Connection lost. Trying again…':'All taps saved';
+ const v=taps(view),vi=tot(v,isIn),vo=tot(v,t=>!isIn(t));
+ let s=vi||vo?`${vi} came in and ${vo} left.`:'No taps on this day.';
+ if(vi&&vi===vo){const m=v.reduce((q,t)=>q+(isIn(t)?-1:1)*t.t*t.n,0)/vi/6e4;if(m>0)s+=` The average visit was about ${Math.round(m)} minutes.`}
+ $('sum').textContent=s;chart(v)};
+const chart=v=>{const W=$('ch').clientWidth,H=220,L=32,B=192,hs=v.map(t=>new Date(t.t).getHours()),a=Math.min(10,...hs),z=Math.max(16,...hs),N=z-a+1;
+ const I=Array(N).fill(0),O=Array(N).fill(0);v.forEach(t=>(isIn(t)?I:O)[new Date(t.t).getHours()-a]+=t.n);
+ const top=Math.max(4,...I,...O),st=[1,2,5,10,20,50,100,200,500,1000].find(x=>top/x<=5)||2000,M=Math.ceil(top/st)*st,y=n=>B-(B-12)*n/M,w=(W-L)/N;let s='';
+ for(let g=0;g<=M;g+=st)s+=`<line x1="${L}" x2="${W}" y1="${y(g)}" y2="${y(g)}" stroke="var(--line)"/><text x="${L-6}" y="${y(g)+4}" text-anchor="end">${g}</text>`;
+ for(let h=0;h<N;h++){const x=L+h*w,bw=w*.36,H12=(a+h)%12||12;s+=`<rect x="${x+w*.12}" y="${y(I[h])}" width="${bw}" height="${B-y(I[h])}" fill="var(--v)"><title>${I[h]} came in</title></rect><rect x="${x+w*.12+bw+2}" y="${y(O[h])}" width="${bw}" height="${B-y(O[h])}" fill="var(--c)"><title>${O[h]} left</title></rect>`;
+  if(N<=9||h%2===0)s+=`<text x="${x+w/2}" y="${B+18}" text-anchor="middle">${H12}${a+h<12?' am':' pm'}</text>`}
+ $('ch').innerHTML=s};
+const flush=async()=>{if(!db||busy)return;busy=true;try{for(;;){load();const e=Object.entries(mem.blocks).find(([,b])=>b.dirty);if(!e)break;const [id,b]=e,sent=JSON.stringify(b.taps);
+  await db.doc(`days/${b.day}/blocks/${id}`).set({day:b.day,start:b.start,taps:JSON.parse(sent)});failed=false;
+  load();if(mem.blocks[id]&&JSON.stringify(mem.blocks[id].taps)===sent){mem.blocks[id].dirty=false;store()}}
+  for(const [id,b] of Object.entries(mem.blocks))if(!b.dirty&&b.day<today)delete mem.blocks[id];store()}catch(e){failed=true;console.error('save failed',e)}busy=false;render()};
+const watch=day=>{if(!db||subs[day])return;subs[day]=db.collection(`days/${day}/blocks`).onSnapshot(q=>{remote[day]=Object.fromEntries(q.docs.map(d=>[d.id,d.data()]));render()},e=>{delete subs[day];console.error('read failed',e)})};
+const roll=()=>{const d=dayOf(Date.now());if(d!==today){if(view===today){view=d;$('day').value=d}today=d;watch(d);render()}};
+document.querySelectorAll('.tap').forEach(b=>b.onclick=()=>{roll();load();const t=Date.now(),n=Math.min(200,Math.max(1,Math.round(+$('n').value)||1)),id=`${mem.dev}-${slot(t)}`;
+ // Block ids carry the date, so an unsaved block from another day is never overwritten.
+ const k=today+'-'+id;(mem.blocks[k]??={day:today,start:slot(t),taps:[]}).taps.push({t,k:b.dataset.k,n,door:mem.door});mem.blocks[k].dirty=true;store();$('n').value=1;render();flush()});
+$('undo').onclick=()=>{const l=lastMine();if(!l)return;for(const b of Object.values(mem.blocks)){const i=b.taps.indexOf(l);if(b.day===today&&i>=0){b.taps.splice(i,1);b.dirty=true}}store();render();flush()};
+$('door').onchange=e=>{load();mem.door=e.target.value;store()};
+$('day').onchange=e=>{view=e.target.value||today;watch(view);render()};
+$('copy').onclick=async()=>{const q={};taps(view).forEach(t=>{const r=q[slot(t.t)]??={in:0,out:0};r[isIn(t)?'in':'out']+=t.n});let ins=0;
+ const T=['Date\tStart\tCame in\tLeft\tInside at end',...Object.keys(q).sort().map(s=>{const r=q[s];ins+=r.in-r.out;return [view,s.slice(0,2)+':'+s.slice(2),r.in,r.out,ins].join('\t')})].join('\n');
+ try{await navigator.clipboard.writeText(T);$('copy').textContent='Copied'}catch{$('copy').textContent='Copy was blocked'}setTimeout(()=>$('copy').textContent='Copy 15-minute table',2000)};
+load();store();$('door').value=mem.door;$('day').value=view;
+addEventListener('storage',render);const ro=new ResizeObserver(render);ro.observe($('ch'));render();
+setInterval(()=>{roll();flush();watch(today)},10000);
+setTimeout(()=>{if(!db){failed=true;render()}},10000);
+// Shared storage: a small server that keeps the counts and copies them to SharePoint.
+const API=['localhost','127.0.0.1'].includes(location.hostname)?'http://127.0.0.1:8816':'https://becca-mcp.tail3a44c1.ts.net/doorcount';
+const CK='doorcounter-code';let code='';try{code=localStorage.getItem(CK)||''}catch{}
+const ask=m=>{db=null;failed=true;$('gmsg').textContent=m;$('gate').hidden=false;render()};
+const call=async(path,opt={})=>{const c=code,x=await fetch(API+path,{...opt,headers:{'X-Code':c,...(opt.body?{'Content-Type':'application/json'}:{})},signal:AbortSignal.timeout(15000)});
+ if(x.status===401&&c===code)ask('That code did not work. Check it and try again.');
+ if(!x.ok)throw Error(path+' '+x.status);return x.json()};
+const remoteDb={doc:p=>({set:d=>call('/api/blocks/'+p.split('/').pop(),{method:'PUT',body:JSON.stringify({taps:d.taps})})}),
+ collection:p=>({onSnapshot:(f,bad)=>{const day=p.split('/')[1];let on=true;const poll=async()=>{if(!on)return;if(db&&(day===today||day===view)&&!document.hidden)try{const j=await call('/api/days/'+day);if(!Object.values(load().blocks).some(b=>b.dirty))failed=false;f({docs:Object.entries(j.blocks).map(([id,b])=>({id,data:()=>b}))})}catch(e){failed=true;console.error('read failed',e);render()}setTimeout(poll,5000)};poll();return()=>on=false}})};
+const start=async()=>{if(!code)return ask('Enter the staff code to start counting.');
+ try{await call('/api/days/'+today);$('gate').hidden=true;db=remoteDb;failed=false;watch(today);watch(view);flush()}catch(e){failed=true;console.error(e)}render()};
+$('gf').onsubmit=e=>{e.preventDefault();code=$('code').value.trim();try{localStorage.setItem(CK,code)}catch{}$('code').value='';start()};
+setInterval(()=>{if(!db&&code&&$('gate').hidden)start()},15000);
+start();
+}</script></body></html>
