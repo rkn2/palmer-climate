@@ -26,7 +26,7 @@ button{cursor:pointer;touch-action:manipulation}button:disabled{opacity:.45;curs
 #gate{background:var(--zone);padding:16px;border-radius:6px;margin-top:16px}#gate form{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}[hidden]{display:none!important}
 </style></head><body>
 <main><div class="row"><h1>Palmer door counter</h1><label>Door <select id="door"><option>Front</option><option>Back</option></select></label></div>
-<div id="gate" hidden><label for="code" id="gmsg">Enter the staff code to start counting.</label><form id="gf"><input id="code" type="password" autocomplete="off" required><button>Continue</button></form></div>
+<div id="gate" hidden><label for="code" id="gmsg">Enter the staff code to start counting.</label><form id="gf"><input id="code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required><button>Continue</button></form></div>
 <div class="nums"><div><b class="n" id="inside">0</b>inside now</div><div><b class="n" id="cin">0</b>came in today</div><div><b class="n" id="cout">0</b>left today</div></div>
 <div class="taps"><button class="tap" data-k="in">In</button><button class="tap o" data-k="out">Out</button></div>
 <div class="row opts"><label class="grp">People in the next tap <input id="n" type="number" inputmode="numeric" min="1" max="200" value="1"></label><button id="undo" disabled>Undo last tap</button></div>
@@ -95,6 +95,7 @@ const CK='doorcounter-code';let code='';try{code=localStorage.getItem(CK)||''}ca
 const ask=m=>{db=null;failed=true;$('gmsg').textContent=m;$('gate').hidden=false;render()};
 const call=async(path,opt={})=>{const c=code,x=await fetch(API+path,{...opt,headers:{'X-Code':c,...(opt.body?{'Content-Type':'application/json'}:{})},signal:AbortSignal.timeout(15000)});
  if(x.status===401&&c===code)ask('That code did not work. Check it and try again.');
+ if(x.status===429)ask('Too many wrong codes. Try again in an hour.');
  if(!x.ok)throw Error(path+' '+x.status);return x.json()};
 const remoteDb={doc:p=>({set:d=>call('/api/blocks/'+p.split('/').pop(),{method:'PUT',body:JSON.stringify({taps:d.taps})})}),
  collection:p=>({onSnapshot:(f,bad)=>{const day=p.split('/')[1];let on=true;const poll=async()=>{if(!on)return;if(db&&(day===today||day===view)&&!document.hidden)try{const j=await call('/api/days/'+day);if(!Object.values(load().blocks).some(b=>b.dirty))failed=false;f({docs:Object.entries(j.blocks).map(([id,b])=>({id,data:()=>b}))})}catch(e){failed=true;console.error('read failed',e);render()}setTimeout(poll,5000)};poll();return()=>on=false}})};
